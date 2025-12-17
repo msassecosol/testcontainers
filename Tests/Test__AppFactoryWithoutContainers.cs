@@ -6,6 +6,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using Shouldly;
 using Testcontainers.MongoDb;
+using Testcontainers.Redis;
 
 namespace Tests;
 
@@ -14,7 +15,8 @@ public class Test__AppFactoryWithoutContainers :
     IAsyncLifetime
 {
     private readonly WebApplicationFactory<Program> _webAppFactory;
-    private MongoDbContainer _mongoDbContainer;
+    private readonly MongoDbContainer _mongoDbContainer;
+    private readonly RedisContainer _redisContainer;
 
     public Test__AppFactoryWithoutContainers(WebApplicationFactory<Program> webAppFactory)
     {
@@ -22,14 +24,25 @@ public class Test__AppFactoryWithoutContainers :
             .WithImage("mongo:latest")
             .WithCleanUp(true)
             .Build();
+        _redisContainer = new RedisBuilder()
+            .WithImage("redis:latest")
+            .WithCleanUp(true)
+            .Build();
 
         _webAppFactory = webAppFactory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((context, config) =>
             {
+                // Toto je jediná část, pro kterou podle mě má smysl vytvářet nějakou pomoc do Core. 
+                // Přidání speciálí konfigurace configurace do IConfiguration.
+                // Něco jako:
+                // - Use(Master/Tenant - v případě AVy)MongoConnectionString
+                // - UseMasterMongoConnectionString
+                // - UseRedisConnectionOptions
                 config.AddInMemoryCollection(
                 [
-                    new("ConnectionStrings:MongoDB", _mongoDbContainer.GetConnectionString())
+                    new("ConnectionStrings:MongoDB", _mongoDbContainer.GetConnectionString()),
+                    new("ConnectionStrings:Redis", _redisContainer.GetConnectionString())
                 ]);
             });
         });
@@ -37,13 +50,17 @@ public class Test__AppFactoryWithoutContainers :
 
     public async Task DisposeAsync()
     {
-        await _webAppFactory.DisposeAsync();
-        await _mongoDbContainer.DisposeAsync();
+        await Task.WhenAll(
+            _webAppFactory.DisposeAsync().AsTask(),
+            _mongoDbContainer.DisposeAsync().AsTask(),
+            _redisContainer.DisposeAsync().AsTask());
     }
 
-    public async Task InitializeAsync()
+    public Task InitializeAsync()
     {
-        await _mongoDbContainer.StartAsync();
+        return Task.WhenAll(
+            _mongoDbContainer.StartAsync(),
+            _redisContainer.StartAsync());
     }
 
     [Fact]
